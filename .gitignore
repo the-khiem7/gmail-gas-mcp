@@ -1,0 +1,27 @@
+# secrets and local state
+config.json
+*.token
+.env
+.env.*
+.clasp.json
+.clasprc.json
+*.bak-gmail-gas-*
+*.tmp-gmail-gas
+server.pid
+*.log
+
+# mail saved by the tools
+*.eml
+downloads/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# node
+node_modules/
+
+# diagram build output and cache: rebuilt from docs/diagrams/src with the stack-diagram skill
+docs/diagrams/*.html
+docs/diagrams/.icons/
