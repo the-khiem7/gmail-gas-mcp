@@ -196,13 +196,30 @@ def test_quotes_stripped_reflects_removal(monkeypatch, body, expected):
     for out in _flags(monkeypatch, body, True):
         assert out["quotes_stripped"] is expected
         if not expected:
-            assert out["body"] == body
+            assert out["body"] == body.replace("\r\n", "\n")
 
 
 @pytest.mark.parametrize("body", [GMAIL, "Hello.\n", QUOTES_ONLY])
 def test_quotes_stripped_absent_when_disabled(monkeypatch, body):
     for out in _flags(monkeypatch, body, False):
-        assert "quotes_stripped" not in out and out["body"] == body
+        assert "quotes_stripped" not in out and out["body"] == body.replace("\r\n", "\n")
+
+
+@pytest.mark.parametrize("strip", [True, False])
+def test_body_is_always_lf(monkeypatch, strip):
+    body = "Hello.\r\nLine two.\rLine three.\r\n\r\nOn Tue, 29 Dec 2026, A <a@example.com> wrote:\r\n> quoted\r\n"
+    for out in _flags(monkeypatch, body, strip):
+        assert "\r" not in out["body"]
+        assert out["body"].startswith("Hello.\nLine two.\nLine three.")
+        assert out["quotes_stripped"] is True if strip else "quotes_stripped" not in out
+
+
+def test_max_chars_counts_lf_either_way(monkeypatch):
+    msg = {"id": "m1", "body": "ab\r\ncd\r\nef", "attachments": []}
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg}))
+    for strip in (True, False):
+        out = run(server.read_mail("m1", max_chars=5, strip_quotes=strip))
+        assert out["body"] == "ab\ncd" and out["body_truncated"] is True
 
 
 def test_strip_quotes_in_tools(monkeypatch):

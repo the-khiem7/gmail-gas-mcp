@@ -347,6 +347,8 @@ def _clean_message(
     msg: dict[str, Any], max_chars: int, include_attachment_ids: bool = False, strip_quotes: bool = False
 ) -> dict[str, Any]:
     body = msg.get("body", "")
+    if isinstance(body, str):
+        body = body.replace("\r\n", "\n").replace("\r", "\n")  # always LF, before stripping and truncation
     stripped = False
     if strip_quotes:
         body, stripped = strip_quoted(body)
