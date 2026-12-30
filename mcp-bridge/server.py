@@ -172,7 +172,7 @@ class GcloudToken:
         if proc.returncode != 0 or not token:
             log.error("gcloud auth print-access-token failed, exit %s", proc.returncode)
             raise GasError(
-                "gcloud_login_expired", f"the gcloud token command failed (exit {proc.returncode}); run `gcloud auth login`.")
+                "gcloud_login_expired", f"the gcloud token command failed (exit {proc.returncode}); run `gcloud auth login --enable-gdrive-access`.")
         return token
 
     async def get(self, force: bool = False) -> str:

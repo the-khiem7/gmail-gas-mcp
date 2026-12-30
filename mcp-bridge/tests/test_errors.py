@@ -84,7 +84,7 @@ def test_gcloud_failure_is_login_expired(monkeypatch):
     with pytest.raises(server.GasError) as info:
         server.GcloudToken()._run()
     assert info.value.code == "gcloud_login_expired"
-    assert "gcloud auth login" in str(info.value)
+    assert "gcloud auth login --enable-gdrive-access" in str(info.value)
     assert_clean(str(info.value))
 
 
