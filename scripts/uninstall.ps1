@@ -1,5 +1,5 @@
 # Removes what the setup scripts installed on this machine:
-#   the running bridge, the Startup shortcut, the generated start.ps1 and print-auth-header.ps1, the logs,
+#   the watchdog scheduled task (gmail-gas-mcp-watchdog, by exact name only), the running bridge, the Startup shortcut, the generated start.ps1 and print-auth-header.ps1, the logs,
 #   config.json (unless -KeepConfig), and the gmail-gas entry of each agent named in -Agents (default claude,kiro).
 # An agent config file is copied to <name>.bak-gmail-gas-<timestamp> first and only its gmail-gas entry is removed.
 # It does not delete the backups, sign you out of gcloud or clasp, or touch Google: the closing lines list those steps.
@@ -12,6 +12,7 @@ param(
     [string]$ClaudeConfig,
     [string]$KiroConfig,
     [string]$StartupDir,
+    [string]$WatchdogTaskName,
     [int]$Port = 3003
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,20 @@ if (-not $ClaudeConfig) { $ClaudeConfig = Join-Path $env:USERPROFILE '.claude.js
 if (-not $KiroConfig) { $KiroConfig = Join-Path $env:USERPROFILE '.kiro\settings\mcp.json' }
 if (-not $StartupDir) { $StartupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup' }
 $backups = New-Object Collections.Generic.List[string]
+
+# 0. the watchdog task, first: while it exists it would start the bridge again within 5 minutes.
+# Only the task with this exact name is touched, never any other scheduled task.
+if (-not $WatchdogTaskName) { $WatchdogTaskName = Get-WatchdogTaskName }
+Assert-WatchdogTaskName $WatchdogTaskName
+$watchdog = Get-ScheduledTask -TaskName $WatchdogTaskName -TaskPath '\' -ErrorAction SilentlyContinue
+if ($watchdog) {
+    Write-Host "[$mode] remove scheduled task: \$WatchdogTaskName"
+    if (-not $DryRun) {
+        Unregister-ScheduledTask -TaskName $WatchdogTaskName -TaskPath '\' -Confirm:$false
+        $still = Get-ScheduledTask -TaskName $WatchdogTaskName -TaskPath '\' -ErrorAction SilentlyContinue
+        Write-Host ("  task gone: {0}" -f (-not $still))
+    }
+} else { Write-Host "[$mode] scheduled task \${WatchdogTaskName}: not present" }
 
 # 1. the bridge
 $stopArgs = @{ ConfigDir = $dir; Port = $Port }

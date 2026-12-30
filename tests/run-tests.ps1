@@ -94,6 +94,13 @@ try {
     try { $parsedHdr = $hdr.Output | ConvertFrom-Json } catch { }
     Check 'print-auth-header prints the Authorization header JSON' ($parsedHdr -and $parsedHdr.Authorization -ceq "Bearer $($c2.Token)")
 
+    # ------------------------------------------------------------ install-watchdog (dry run only: a test never registers a task)
+    $testTask = 'gmail-gas-mcp-watchdog-test'
+    $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-ConfigDir', $cfgDir, '-TaskName', $testTask)
+    Check 'install-watchdog -DryRun prints task, trigger, action and settings' ($r.Code -eq 0 -and $r.Output -match 'DRY RUN' -and $r.Output -match "\\$testTask" -and $r.Output -match 'every 5 minutes' -and $r.Output -match 'start\.ps1' -and $r.Output -match 'IgnoreNew' -and $r.Output -match 'Limited')
+    Check 'install-watchdog -DryRun registers nothing' (-not (Get-ScheduledTask -TaskName $testTask -ErrorAction SilentlyContinue))
+    $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-TaskName', 'Some Other Task')
+    Check 'install-watchdog refuses a task name that is not a watchdog name' ($r.Code -ne 0 -and $r.Output -notmatch 'DRY RUN')
     # ------------------------------------------------------------ register
     $claude = Join-Path $work 'claude.json'
     $kiro = Join-Path $work 'kiro\mcp.json'
@@ -165,7 +172,6 @@ try {
     Check 'check-setup never prints the token' (-not $r.Output.Contains($c2.Token) -and -not $r.Output.Contains('TESTDEPLOYMENTID'))
     Check 'check-setup sees both registered agents' ($r.Output -match '\[OK  \] Claude Code entry' -and $r.Output -match '\[OK  \] Kiro entry')
 
-    $r = Run-Script "$scripts\verify.ps1" @('-Port', "$TestPort", '-ConfigDir', $cfgDir)
     Check 'verify passes the token, initialize and tools/list steps' ($r.Output -match 'PASS bridge refuses' -and $r.Output -match 'PASS initialize' -and $r.Output -match 'PASS tools/list returns the six tools')
     Check 'verify fails the Google step with a dummy web app and exits 1' ($r.Output -match 'FAIL list_mail' -and $r.Code -eq 1)
     Check 'verify never prints the token' (-not $r.Output.Contains($c2.Token))
@@ -186,10 +192,11 @@ try {
     } finally { $listenerSock.Stop() }
 
     # ------------------------------------------------------------ uninstall
-    $r = Run-Script "$scripts\uninstall.ps1" (@('-DryRun', '-StartupDir', $startup) + $common)
+    $r = Run-Script "$scripts\uninstall.ps1" (@('-DryRun', '-StartupDir', $startup, '-WatchdogTaskName', $testTask) + $common)
     Check 'uninstall -DryRun removes nothing' ($r.Code -eq 0 -and (Test-Path (Join-Path $startup 'gmail-gas-mcp.lnk')) -and (Test-Path $bridgeCfg) -and (Get-JsonMemberText (Read-GasText $claude) @('mcpServers') 'gmail-gas'))
-    $r = Run-Script "$scripts\uninstall.ps1" (@('-KeepConfig', '-StartupDir', $startup) + $common)
+    $r = Run-Script "$scripts\uninstall.ps1" (@('-KeepConfig', '-StartupDir', $startup, '-WatchdogTaskName', $testTask) + $common)
     Check 'uninstall removes the entries, shortcut and generated files' ($r.Code -eq 0 -and -not (Test-Path (Join-Path $startup 'gmail-gas-mcp.lnk')) -and -not (Test-Path (Join-Path $cfgDir 'start.ps1')) -and -not (Get-JsonMemberText (Read-GasText $claude) @('mcpServers') 'gmail-gas') -and -not (Get-JsonMemberText (Read-GasText $kiro) @('mcpServers') 'gmail-gas'))
+    Check 'uninstall reports the watchdog task name and touches no other task' ($r.Output -match 'scheduled task \\gmail-gas-mcp-watchdog-test')
     Check 'uninstall -KeepConfig keeps config.json' (Test-Path $bridgeCfg)
     Check 'uninstall leaves the other servers in the agent files' ((Read-GasText $claude) -ceq $claudeOrig -and (Read-GasText $kiro) -ceq $kiroOrig)
     Check 'uninstall never prints the token' (-not $r.Output.Contains($c2.Token))

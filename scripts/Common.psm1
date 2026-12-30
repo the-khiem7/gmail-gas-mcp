@@ -21,6 +21,15 @@ function Get-ModeLabel {
     if ($DryRun) { 'DRY RUN' } else { 'WRITE' }
 }
 
+# The one scheduled task this repo may register or remove. Every script refuses any other name (a test suffix is
+# allowed), so a typo or a parameter can never point it at somebody else's task.
+function Get-WatchdogTaskName { 'gmail-gas-mcp-watchdog' }
+
+function Assert-WatchdogTaskName {
+    param([Parameter(Mandatory)][string]$Name)
+    if ($Name -cnotmatch '^gmail-gas-mcp-watchdog[A-Za-z0-9-]*$') { throw "task name '$Name' is not a gmail-gas-mcp watchdog task name" }
+}
+
 function Get-UserSid {
     [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
