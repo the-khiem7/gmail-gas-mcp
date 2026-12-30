@@ -88,6 +88,11 @@ _SCRUBBERS = (
     (re.compile(r"\b[A-Za-z]:[\\/][^\s\"']*"), "[path]"),
     (re.compile(r"[A-Za-z0-9_\-+/=.]{24,}"), "[token]"),
 )
+# A dotted API method name such as gmail.users.messages.get is 24+ chars and would match the long-token rule above, but it
+# is only letters in short segments. Real tokens carry digits, '_', '-', '+', '/' or '=' or have long segments, so they stay masked.
+_METHOD_NAME = re.compile(r"[A-Za-z]{2,12}(?:\.[A-Za-z]{2,12}){2,5}")
+_LONG_TOKEN = _SCRUBBERS[-1][0]
+_NOT_FOUND = re.compile(r"requested entity was not found", re.I)
 _QUOTA = re.compile(r"quota|rate.?limit|too many (?:requests|times)|user.rate|exceeded", re.I)
 _AUTH = re.compile(
     r"unauthori[sz]ed|forbidden|permission|authori[sz]ation|authenticat|\bauth\b|consent|access denied|login", re.I)
@@ -97,7 +102,10 @@ def sanitize(text: Any, limit: int = REASON_MAX_CHARS) -> str:
     """Make text from Apps Script or an exception safe for the client: no URLs, tokens, emails or paths, length capped."""
     out = " ".join(str(text if text is not None else "").split())
     for pattern, replacement in _SCRUBBERS:
-        out = pattern.sub(replacement, out)
+        if pattern is _LONG_TOKEN:
+            out = pattern.sub(lambda m: m.group(0) if _METHOD_NAME.fullmatch(m.group(0)) else replacement, out)
+        else:
+            out = pattern.sub(replacement, out)
     return out if len(out) <= limit else out[: limit - 3].rstrip() + "..."
 
 
@@ -109,6 +117,8 @@ def classify_webapp_error(error: Any, status: int | None = None) -> GasError:
     if status in (401, 403) or _AUTH.search(text):
         return GasError(
             "webapp_auth_error", "the web app refused the request; check the gcloud login and the web app access and consent.")
+    if _NOT_FOUND.search(text) or (status == 404 and "not found" in text.lower()):
+        return GasError("not_found", "the message or thread id is wrong, or the message was deleted.")
     return GasError("webapp_error", "the web app reported an error.", sanitize(text) or "no detail")
 
 

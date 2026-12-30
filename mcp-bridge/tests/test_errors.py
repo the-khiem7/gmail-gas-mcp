@@ -182,3 +182,32 @@ def test_sanitize_strips_everything():
     out = server.sanitize(f"see {FAKE_URL} Bearer {FAKE_TOKEN} {FAKE_TOKEN} a@b.com")
     assert_clean(out)
     assert len(server.sanitize("y " * 500)) <= server.REASON_MAX_CHARS
+
+
+def test_not_found_code_and_hint(web):
+    web(FakeResponse(200, {"ok": False, "error": "API call to gmail.users.messages.get failed with error: Requested entity was not found."}))
+    err = call_gas()
+    assert err.code == "not_found"
+    assert "message or thread id is wrong, or the message was deleted" in str(err)
+    assert_clean(str(err))
+
+
+def test_not_found_by_status_404():
+    err = server.classify_webapp_error("Not Found", 404)
+    assert err.code == "not_found"
+    assert server.classify_webapp_error("Message not found", 200).code == "webapp_error"
+
+
+def test_sanitize_keeps_dotted_method_name():
+    out = server.sanitize("API call to gmail.users.messages.get failed with error: Requested entity was not found.")
+    assert "gmail.users.messages.get" in out and "[token]" not in out
+
+
+def test_sanitize_still_masks_tokens_next_to_method_name():
+    b64 = "Ab3" + "xY9_-" * 8  # url-safe, digits and symbols
+    dotted = "eyJhbGciOi" + "." + "eyJzdWIiOiIx" + "." + "c2lnbmF0dXJl" + "9" * 4
+    letters_long = "a" * 30  # no dots, letters only
+    out = server.sanitize(f"gmail.users.messages.get {FAKE_TOKEN} Bearer {b64} {dotted} {letters_long} {'AKfycb' + 'Z' * 40}")
+    assert "gmail.users.messages.get" in out
+    for leak in (FAKE_TOKEN, b64, dotted, letters_long, "AKfycb", "Bearer"):
+        assert leak not in out
