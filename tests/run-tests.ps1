@@ -101,6 +101,22 @@ try {
     Check 'install-watchdog -DryRun registers nothing' (-not (Get-ScheduledTask -TaskName $testTask -ErrorAction SilentlyContinue))
     $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-TaskName', 'Some Other Task')
     Check 'install-watchdog refuses a task name that is not a watchdog name' ($r.Code -ne 0 -and $r.Output -notmatch 'DRY RUN')
+    # task signature: the principal user compares equal as DOMAIN\user and as the bare name, nothing else is loosened
+    function New-FakeTask {
+        param([string]$User, [string]$Run = 'Limited')
+        [pscustomobject]@{
+            Triggers  = @([pscustomobject]@{ CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskLogonTrigger' }; Repetition = $null })
+            Actions   = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = '-File x' })
+            Settings  = [pscustomobject]@{ MultipleInstances = 'IgnoreNew'; ExecutionTimeLimit = 'PT5M'; DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false; StartWhenAvailable = $true; RestartCount = 3; RestartInterval = 'PT1M' }
+            Principal = [pscustomobject]@{ UserId = $User; LogonType = 'Interactive'; RunLevel = $Run }
+        }
+    }
+    $sigFull = Get-TaskSignature (New-FakeTask 'EXAMPLEPC\alice')
+    $sigBare = Get-TaskSignature (New-FakeTask 'alice')
+    Check 'task signature: DOMAIN\user equals the bare user name' ($sigFull -ceq $sigBare)
+    Check 'task signature: user name case does not matter' ($sigFull -ceq (Get-TaskSignature (New-FakeTask 'ALICE')))
+    Check 'task signature: a different user differs' ($sigFull -cne (Get-TaskSignature (New-FakeTask 'EXAMPLEPC\bob')))
+    Check 'task signature: a different run level still differs' ($sigFull -cne (Get-TaskSignature (New-FakeTask 'alice' 'Highest')))
     # ------------------------------------------------------------ register
     $claude = Join-Path $work 'claude.json'
     $kiro = Join-Path $work 'kiro\mcp.json'

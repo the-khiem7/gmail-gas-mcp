@@ -34,26 +34,6 @@ $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -Execution
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 $desired = New-ScheduledTask -Action $action -Trigger @($tLogon, $tRepeat) -Principal $principal -Settings $settings -Description $description
 
-function Get-TaskSignature {
-    # Only the properties this script sets; the start boundary of the repeating trigger is left out on purpose.
-    param($T)
-    $trig = @($T.Triggers | ForEach-Object {
-        $rep = ''
-        if ($_.Repetition -and $_.Repetition.Interval) { $rep = [string]$_.Repetition.Interval }
-        '{0}/{1}' -f $_.CimClass.CimClassName, $rep
-    } | Sort-Object) -join ','
-    $a = @($T.Actions)[0]
-    $s = $T.Settings
-    $p = $T.Principal
-    (@(
-        "exe=$($a.Execute)", "args=$($a.Arguments)", "triggers=$trig",
-        "multi=$($s.MultipleInstances)", "limit=$($s.ExecutionTimeLimit)", "noBattery=$($s.DisallowStartIfOnBatteries)",
-        "stopBattery=$($s.StopIfGoingOnBatteries)", "whenAvail=$($s.StartWhenAvailable)",
-        "restartCount=$($s.RestartCount)", "restartInt=$($s.RestartInterval)",
-        "user=$($p.UserId)", "logon=$($p.LogonType)", "run=$($p.RunLevel)"
-    ) -join '|').ToLowerInvariant()
-}
-
 $existing = Get-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
 $same = $existing -and ((Get-TaskSignature $existing) -ceq (Get-TaskSignature $desired))
 $state = if ($same) { 'unchanged' } elseif ($existing) { 'will be updated' } else { 'will be created' }

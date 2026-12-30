@@ -30,6 +30,29 @@ function Assert-WatchdogTaskName {
     if ($Name -cnotmatch '^gmail-gas-mcp-watchdog[A-Za-z0-9-]*$') { throw "task name '$Name' is not a gmail-gas-mcp watchdog task name" }
 }
 
+function Get-TaskSignature {
+    # Only the properties the watchdog installer sets; the start boundary of the repeating trigger is left out on purpose.
+    param($T)
+    $trig = @($T.Triggers | ForEach-Object {
+        $rep = ''
+        if ($_.Repetition -and $_.Repetition.Interval) { $rep = [string]$_.Repetition.Interval }
+        '{0}/{1}' -f $_.CimClass.CimClassName, $rep
+    } | Sort-Object) -join ','
+    $a = @($T.Actions)[0]
+    $s = $T.Settings
+    $p = $T.Principal
+    # Windows stores the registered principal as the bare user name (alice) while the desired task carries
+    # DOMAIN\user, so compare only the part after the last backslash.
+    $user = ([string]$p.UserId -replace '^.*\\', '')
+    (@(
+        "exe=$($a.Execute)", "args=$($a.Arguments)", "triggers=$trig",
+        "multi=$($s.MultipleInstances)", "limit=$($s.ExecutionTimeLimit)", "noBattery=$($s.DisallowStartIfOnBatteries)",
+        "stopBattery=$($s.StopIfGoingOnBatteries)", "whenAvail=$($s.StartWhenAvailable)",
+        "restartCount=$($s.RestartCount)", "restartInt=$($s.RestartInterval)",
+        "user=$user", "logon=$($p.LogonType)", "run=$($p.RunLevel)"
+    ) -join '|').ToLowerInvariant()
+}
+
 function Get-UserSid {
     [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
