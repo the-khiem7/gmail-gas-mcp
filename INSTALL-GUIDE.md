@@ -110,7 +110,7 @@ Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 3003 -State Listen
 
 One row means the bridge is up. If not, see the troubleshooting table.
 
-The logon shortcut starts the bridge only at logon. To restart it when it stops later, offer your user the watchdog: one per-user scheduled task named `gmail-gas-mcp-watchdog` that runs `start.ps1` at logon and every 5 minutes (`start.ps1` does nothing while the port listens). It needs no admin rights.
+The logon shortcut starts the bridge only at logon. To restart it when it stops later, offer your user the watchdog: one per-user scheduled task named `gmail-gas-mcp-watchdog` that runs `start.ps1` at logon and every 5 minutes (`start.ps1` does nothing while the port listens). The action is `conhost.exe --headless powershell.exe ... -File start.ps1`, so no console window flashes; the script stops without registering anything when `conhost.exe` is missing. It needs no admin rights.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1 -DryRun

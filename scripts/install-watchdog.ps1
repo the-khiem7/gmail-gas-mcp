@@ -1,6 +1,8 @@
 # Registers ONE per-user scheduled task, gmail-gas-mcp-watchdog (task path \), that restarts the bridge when it died.
 #   Trigger : at logon of the current user, and every 5 minutes without end
-#   Action  : powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File <install folder>\start.ps1
+#   Action  : <Windows folder>\System32\conhost.exe --headless <full path>\powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File <install folder>\start.ps1
+#             conhost --headless gives the run no console window at all (powershell -WindowStyle Hidden alone still flashes one).
+#             When conhost.exe is missing the script stops and registers nothing; there is no fallback to another method.
 # start.ps1 exits at once when port 3003 already listens, so a run while the bridge is up does nothing.
 # The task runs as the current user, interactive logon, limited rights: no admin rights and no UAC prompt are needed.
 # When Windows refuses to register it for a standard user, the script says so and stops; it never tries to elevate.
@@ -10,7 +12,8 @@
 param(
     [switch]$DryRun,
     [string]$ConfigDir,
-    [string]$TaskName
+    [string]$TaskName,
+    [string]$ConhostPath
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Common.psm1') -Force
@@ -23,10 +26,15 @@ $startPs1 = Join-Path $installDir 'start.ps1'
 $mode = Get-ModeLabel -DryRun:$DryRun
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$psArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$startPs1`""
+$conhostExe = if ($ConhostPath) { $ConhostPath } else { Join-Path $env:SystemRoot 'System32\conhost.exe' }
+if (-not (Test-Path -LiteralPath $conhostExe -PathType Leaf)) {
+    Write-Host "conhost.exe not found at ${conhostExe}: the watchdog task needs it to run without a console window. Nothing was registered."
+    exit 1
+}
+$psArgs = "--headless `"$psExe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$startPs1`""
 $description = 'Restarts the gmail-gas-mcp bridge on 127.0.0.1:3003 when it is not running. start.ps1 does nothing while the port listens.'
 
-$action = New-ScheduledTaskAction -Execute $psExe -Argument $psArgs
+$action = New-ScheduledTaskAction -Execute $conhostExe -Argument $psArgs
 $tLogon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $tRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
@@ -42,7 +50,7 @@ Write-Host ("[{0}] scheduled task      : {1}{2} ({3})" -f $mode, $taskPath, $Tas
 Write-Host "  runs as          : $user, interactive logon, run level Limited (no admin rights)"
 Write-Host "  trigger 1        : at logon of $user"
 Write-Host "  trigger 2        : every 5 minutes, repeating without end"
-Write-Host "  action           : $psExe $psArgs"
+Write-Host "  action           : $conhostExe $psArgs"
 Write-Host '  settings         : multiple instances IgnoreNew, time limit 5 minutes, runs on battery and keeps running on battery,'
 Write-Host '                     start when available after a missed run, restart 3 times at 1 minute intervals'
 if (-not (Test-Path -LiteralPath $startPs1)) { Write-Host "  note             : $startPs1 does not exist yet. Run scripts\install-autostart.ps1 first" }

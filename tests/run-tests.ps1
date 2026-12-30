@@ -99,6 +99,9 @@ try {
     $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-ConfigDir', $cfgDir, '-TaskName', $testTask)
     Check 'install-watchdog -DryRun prints task, trigger, action and settings' ($r.Code -eq 0 -and $r.Output -match 'DRY RUN' -and $r.Output -match "\\$testTask" -and $r.Output -match 'every 5 minutes' -and $r.Output -match 'start\.ps1' -and $r.Output -match 'IgnoreNew' -and $r.Output -match 'Limited')
     Check 'install-watchdog -DryRun registers nothing' (-not (Get-ScheduledTask -TaskName $testTask -ErrorAction SilentlyContinue))
+    Check 'install-watchdog action is conhost --headless with the full powershell.exe path' ($r.Output -match 'action\s+: \S*System32\\conhost\.exe --headless "\S*WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "[^"]*start\.ps1"')
+    $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-ConfigDir', $cfgDir, '-TaskName', $testTask, '-ConhostPath', (Join-Path $cfgDir 'no-such-conhost.exe'))
+    Check 'install-watchdog stops clearly when conhost.exe is missing' ($r.Code -ne 0 -and $r.Output -match 'conhost\.exe not found' -and $r.Output -notmatch 'DRY RUN')
     $r = Run-Script "$scripts\install-watchdog.ps1" @('-DryRun', '-TaskName', 'Some Other Task')
     Check 'install-watchdog refuses a task name that is not a watchdog name' ($r.Code -ne 0 -and $r.Output -notmatch 'DRY RUN')
     # task signature: the principal user compares equal as DOMAIN\user and as the bare name, nothing else is loosened
