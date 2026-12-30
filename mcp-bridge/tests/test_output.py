@@ -71,3 +71,45 @@ def test_date_utc_in_all_tools(monkeypatch):
     assert read["date"] == msg["date"] and read["date_utc"] == "2026-12-29T05:36:38Z"
     thread = run(server.read_thread("t1"))["messages"]
     assert [m["date_utc"] for m in thread] == ["2026-12-29T05:36:38Z", None]
+
+
+def message_with_attachments():
+    fake_id = "ANGjdJ" + "x" * 300  # built at runtime: long, token-like, fake
+    return fake_id, {
+        "id": "m1", "body": "hi", "attachments": [
+            {"name": "a.txt", "mimeType": "text/plain", "size": 3, "attachmentId": fake_id},
+        ],
+    }
+
+
+def test_attachment_ids_hidden_by_default(monkeypatch):
+    fake_id, msg = message_with_attachments()
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg, "thread": {"id": "t1", "messages": [msg]}}))
+    expect = [{"name": "a.txt", "mimeType": "text/plain", "size": 3}]
+    assert run(server.read_mail("m1"))["attachments"] == expect
+    assert run(server.read_thread("t1"))["messages"][0]["attachments"] == expect
+    assert fake_id not in str(run(server.read_mail("m1")))
+
+
+def test_attachment_ids_on_request(monkeypatch):
+    fake_id, msg = message_with_attachments()
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg, "thread": {"id": "t1", "messages": [msg]}}))
+    assert run(server.read_mail("m1", include_attachment_ids=True))["attachments"][0]["attachmentId"] == fake_id
+    out = run(server.read_thread("t1", include_attachment_ids=True))
+    assert out["messages"][0]["attachments"][0]["attachmentId"] == fake_id
+
+
+def test_download_attachments_still_gets_ids_itself(monkeypatch, tmp_path):
+    fake_id, msg = message_with_attachments()
+    calls: list = []
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg}, calls))
+
+    async def fake_binary(op, **params):
+        calls.append((op, params))
+        return b"abc"
+
+    monkeypatch.setattr(server, "gas_binary", fake_binary)
+    out = run(server.download_attachments("m1", str(tmp_path), names=["a.txt"]))
+    assert out["files"][0]["status"] == "saved"
+    assert (tmp_path / "a.txt").read_bytes() == b"abc"
+    assert ("attachment", {"messageId": "m1", "attachmentId": fake_id}) in calls
