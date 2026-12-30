@@ -334,10 +334,36 @@ _SNIPPET_OUTLOOK = re.compile(r"\b(?:From|Từ)\s*:.{0,300}?\b(?:Sent|Đã gửi
 _HEADER_WINDOW = 250  # longest 'On ... wrote:' header looked back over
 
 
-def strip_quoted_snippet(text: str) -> tuple[str, bool]:
+SNIPPET_FULL_MIN_CHARS = 190  # Gmail cuts snippets at about 200 characters (on a word boundary); at or above this the end was probably truncated
+_WEEKDAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*"
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
+_FRAGMENT_START = re.compile(r"(?:^|(?<=\s))(?:On|V(?:à|a)o)\s")
+_FRAGMENT_HEAD = re.compile(
+    rf"(?:On\s+(?:{_WEEKDAY}|{_MONTH})\b|V(?:à|a)o\s+(?i:Th\s?[2-7]|CN|thứ|ngày)\b)"
+)
+_FRAGMENT_MAX_CHARS = 120  # a header 'On <date> <name> <address>' is rarely longer; a longer 'On Monday ...' tail is prose
+_FRAGMENT_COMPLETE = re.compile(r"(?:wrote|đã viết)\s*:")
+
+
+def _trailing_header_fragment_start(text: str) -> int | None:
+    """Index where a reply header cut off at the end of the text begins ('On Sat', 'On Dec 24, 2026 at 8:38 AM Sam <s@x.y>',
+    'Vào Th 2, ...'), or None. A tail that already holds 'wrote:' / 'đã viết:' is a complete header, not a fragment."""
+    text = text.rstrip()
+    found = None
+    for m in _FRAGMENT_START.finditer(text):
+        tail = text[m.start():]
+        if len(tail) <= _FRAGMENT_MAX_CHARS and _FRAGMENT_HEAD.match(tail) and not _FRAGMENT_COMPLETE.search(tail):
+            found = m.start()  # keep the last candidate so earlier prose 'On Monday ...' is not swallowed
+    return found
+
+
+def strip_quoted_snippet(text: str, raw_len: int | None = None) -> tuple[str, bool]:
     """Cut a single-line snippet at the start of the first complete reply header ('On ... wrote:', 'Vào ... đã viết:',
-    '-----Original Message-----', Outlook 'From: ... Sent: ...'). A header cut off at the end of the snippet (no 'wrote:')
-    is not recognised and the snippet stays as is. Returns the original when nothing matches or the cut would leave nothing."""
+    '-----Original Message-----', Outlook 'From: ... Sent: ...'). When none is found, a header cut off by Gmail's snippet
+    length limit is cut too, but only if raw_len (the snippet length before HTML unescaping) is at least SNIPPET_FULL_MIN_CHARS
+    and the end of the text starts like a reply header ('On Sat', 'Vào Th 2 ...'); raw_len=None disables that rule.
+    Accepted risk: a sentence that really ends '... see you On Monday' at the limit is cut as well.
+    Returns the original when nothing matches or the cut would leave nothing."""
     cuts = []
     for m in _SNIPPET_WROTE.finditer(text):
         starts = list(_SNIPPET_ON.finditer(text, max(0, m.start() - _HEADER_WINDOW), m.start()))
@@ -347,6 +373,10 @@ def strip_quoted_snippet(text: str) -> tuple[str, bool]:
         m = pattern.search(text)
         if m:
             cuts.append(m.start())
+    if not cuts and raw_len is not None and raw_len >= SNIPPET_FULL_MIN_CHARS:
+        frag = _trailing_header_fragment_start(text)
+        if frag is not None:
+            cuts.append(frag)
     if not cuts:
         return text, False
     kept = text[: min(cuts)].rstrip()
@@ -441,7 +471,7 @@ async def list_mail(
 ) -> dict[str, Any]:
     """Search or list mail messages (newest first). Returns id, thread_id, date (raw header), date_utc (ISO 8601 UTC, null if unparseable), from, to, subject, snippet, labels and has_attachments per message, plus next_page_token.
 
-    strip_quotes=true cuts each snippet at the start of the first complete reply header ('On ... wrote:', 'Vào ... đã viết:', '-----Original Message-----', Outlook 'From: ... Sent: ...') and adds quotes_stripped per message (true only when something was cut). A snippet that would end up empty is kept as is, and a header cut off at the end of the snippet (no 'wrote:') is left alone. Default false.
+    strip_quotes=true cuts each snippet at the start of the first complete reply header ('On ... wrote:', 'Vào ... đã viết:', '-----Original Message-----', Outlook 'From: ... Sent: ...') and adds quotes_stripped per message (true only when something was cut). A snippet that would end up empty is kept as is. A header cut off at the end of the snippet (no 'wrote:') is cut too, but only when the snippet is at Gmail's length limit (about 200 characters) and ends with 'On <weekday or month>...' or 'Vào Th 2...'; shorter snippets keep such a tail. Default false.
 
     query uses Gmail search syntax, for example 'from:alice@example.com subject:invoice after:2026/01/01 has:attachment label:inbox'. An empty query lists the whole mailbox. To page through everything, call again with the returned next_page_token until it is null. max_results is 1 to 25 (larger values are clamped to 25); page through larger sets with next_page_token.
 
@@ -453,10 +483,12 @@ async def list_mail(
     )
     messages = []
     for m in result["messages"]:
-        snippet = _snippet(m["snippet"])
+        raw_snippet = m["snippet"]
+        snippet = _snippet(raw_snippet)
         stripped = False
         if strip_quotes:
-            snippet, stripped = strip_quoted_snippet(snippet)
+            # length of the raw (still HTML-escaped) snippet: entities shrink the unescaped text below Gmail's limit
+            snippet, stripped = strip_quoted_snippet(snippet, len(raw_snippet) if isinstance(raw_snippet, str) else None)
         item = {
             "id": m["id"], "thread_id": m["threadId"], "date": m["date"], "date_utc": date_utc(m["date"]), "from": m["from"], "to": m["to"],
             "subject": m["subject"], "snippet": snippet, "labels": m["labelIds"],

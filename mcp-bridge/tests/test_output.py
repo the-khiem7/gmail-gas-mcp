@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import sys
 from pathlib import Path
 
@@ -281,10 +282,80 @@ def test_list_mail_strip_quotes_off_leaves_output_unchanged(monkeypatch):
     assert "quotes_stripped" not in msg
 
 
-@pytest.mark.parametrize("tail", ["On Sat", "On Thu, Dec 24, 2026 at 8:38 AM Sam <s@example.com>"])
-def test_list_mail_strip_quotes_leaves_trailing_header_fragment(monkeypatch, tail):
-    text = f"{SNIPPET_BODY} {tail}"
+FRAGMENT_TAILS = [
+    "On Sat", "On Saturday,", "On Dec 24", "On December 24, 2026",
+    "On Thu, Dec 24, 2026 at 8:38 AM An Nguyen <a@b.c>",
+    "Vào Th 2", "Vao Th 7, 24 thg 12", "Vào CN", "Vào thứ hai, ngày 24", "Vào ngày 24 thg 12, 2026 vào lúc 08:38 Sam <s@x.y>",
+]
+
+
+def at_limit(body, tail, min_len=server.SNIPPET_FULL_MIN_CHARS):
+    """body padded with whole words so that body + tail is at least min_len characters long."""
+    pad = body
+    while len(f"{pad} {tail}") < min_len:
+        pad += " Word"
+    return f"{pad} {tail}", pad
+
+
+def snippet_of(monkeypatch, text, **kwargs):
     monkeypatch.setattr(server, "gas", fake_gas({"list": listing(text)}))
-    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    return run(server.list_mail(**kwargs))["messages"][0]
+
+
+@pytest.mark.parametrize("tail", FRAGMENT_TAILS)
+def test_list_mail_strip_quotes_cuts_trailing_fragment_at_limit(monkeypatch, tail):
+    text, body = at_limit(SNIPPET_BODY, tail)
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == body
+    assert msg["quotes_stripped"] is True
+
+
+@pytest.mark.parametrize("tail", FRAGMENT_TAILS)
+def test_list_mail_strip_quotes_leaves_trailing_fragment_in_short_snippet(monkeypatch, tail):
+    text = f"{SNIPPET_BODY} {tail}"
+    assert len(text) < server.SNIPPET_FULL_MIN_CHARS
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
     assert msg["snippet"] == text
     assert msg["quotes_stripped"] is False
+
+
+def test_list_mail_strip_quotes_cuts_sentence_ending_on_monday_at_limit(monkeypatch):
+    # documented, accepted risk: a real sentence ending in 'On Monday' at the limit looks like a cut-off header
+    text, body = at_limit(SNIPPET_BODY, "On Monday")
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == body and msg["quotes_stripped"] is True
+
+
+def test_list_mail_strip_quotes_keeps_on_that_is_not_at_the_tail(monkeypatch):
+    text, _ = at_limit(SNIPPET_BODY + " On Monday we agreed", "and then we left")
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == text and msg["quotes_stripped"] is False
+
+
+def test_list_mail_strip_quotes_only_last_on_candidate_is_cut(monkeypatch):
+    text, body = at_limit(SNIPPET_BODY + " On Monday we agreed.", "On Dec 24")
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == body and msg["quotes_stripped"] is True
+
+
+def test_list_mail_strip_quotes_entities_still_count_as_at_limit(monkeypatch):
+    tail = "On Sat"
+    body = SNIPPET_BODY + " &quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;"
+    text, padded = at_limit(body, tail)
+    assert len(text) >= server.SNIPPET_FULL_MIN_CHARS
+    assert len(html.unescape(text)) < server.SNIPPET_FULL_MIN_CHARS
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == html.unescape(padded) and msg["quotes_stripped"] is True
+
+
+def test_list_mail_strip_quotes_off_keeps_trailing_fragment_at_limit(monkeypatch):
+    text, _ = at_limit(SNIPPET_BODY, "On Sat")
+    msg = snippet_of(monkeypatch, text)
+    assert msg["snippet"] == text and "quotes_stripped" not in msg
+
+
+def test_list_mail_strip_quotes_fragment_only_snippet_is_kept(monkeypatch):
+    text = "On Thu, Dec 24, 2026 at 8:38 AM " + "Sam Example <sam@example.com> " * 6
+    assert len(text) >= server.SNIPPET_FULL_MIN_CHARS
+    msg = snippet_of(monkeypatch, text, strip_quotes=True)
+    assert msg["snippet"] == text and msg["quotes_stripped"] is False
