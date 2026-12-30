@@ -47,6 +47,11 @@ class FakeClient:
         return self.outcome
 
 
+@pytest.fixture(autouse=True)
+def no_quota_delay(monkeypatch):
+    monkeypatch.setattr(server, "QUOTA_RETRY_DELAYS", (0.0, 0.0))
+
+
 @pytest.fixture
 def web(monkeypatch):
     async def fake_get(force: bool = False) -> str:
@@ -103,7 +108,7 @@ def test_quota(web, error):
     web(FakeResponse(200, {"ok": False, "error": error}))
     err = call_gas()
     assert err.code == "gmail_quota_exceeded"
-    assert "minute" in str(err)
+    assert "retry_after about 60 s" in str(err)
 
 
 @pytest.mark.parametrize("status,error", [
