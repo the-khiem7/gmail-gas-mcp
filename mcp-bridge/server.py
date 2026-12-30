@@ -33,6 +33,7 @@ from typing import Any
 import httpx
 import uvicorn
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines carry the web app URL
 log = logging.getLogger("gmail-gas")
@@ -63,8 +64,46 @@ mcp = MCPServer(
 )
 
 
-class GasError(RuntimeError):
-    pass
+class GasError(ToolError):
+    """Anticipated failure. The MCP library passes a ToolError message to the client, so it must stay short and
+    sanitized: a stable cause code, then one plain hint. Never put a URL, token, path or raw exception text in it."""
+
+    def __init__(self, code: str, hint: str, reason: str = "") -> None:
+        self.code = code
+        super().__init__(f"{code}: {hint}" + (f" Reason: {reason}" if reason else ""))
+
+
+REASON_MAX_CHARS = 200
+_SCRUBBERS = (
+    (re.compile(r"https?://\S+|\bwww\.\S+", re.I), "[url]"),
+    (re.compile(r"\bBearer\s+\S+", re.I), "[token]"),
+    (re.compile(r"\bya29\.[\w.\-]+"), "[token]"),
+    (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), "[email]"),
+    (re.compile(r"\b[A-Za-z]:[\\/][^\s\"']*"), "[path]"),
+    (re.compile(r"[A-Za-z0-9_\-+/=.]{24,}"), "[token]"),
+)
+_QUOTA = re.compile(r"quota|rate.?limit|too many (?:requests|times)|user.rate|exceeded", re.I)
+_AUTH = re.compile(
+    r"unauthori[sz]ed|forbidden|permission|authori[sz]ation|authenticat|\bauth\b|consent|access denied|login", re.I)
+
+
+def sanitize(text: Any, limit: int = REASON_MAX_CHARS) -> str:
+    """Make text from Apps Script or an exception safe for the client: no URLs, tokens, emails or paths, length capped."""
+    out = " ".join(str(text if text is not None else "").split())
+    for pattern, replacement in _SCRUBBERS:
+        out = pattern.sub(replacement, out)
+    return out if len(out) <= limit else out[: limit - 3].rstrip() + "..."
+
+
+def classify_webapp_error(error: Any, status: int | None = None) -> GasError:
+    """Map an error reported by the web app (or its HTTP status) to a GasError with a stable cause code."""
+    text = str(error if error is not None else "")
+    if _QUOTA.search(text) or status == 429:
+        return GasError("gmail_quota_exceeded", "Gmail rate limit reached; wait about a minute and retry.")
+    if status in (401, 403) or _AUTH.search(text):
+        return GasError(
+            "webapp_auth_error", "the web app refused the request; check the gcloud login and the web app access and consent.")
+    return GasError("webapp_error", "the web app reported an error.", sanitize(text) or "no detail")
 
 
 def config_path() -> Path:
@@ -123,11 +162,14 @@ class GcloudToken:
             )
         except FileNotFoundError:
             log.error("gcloud not found; install the Google Cloud SDK, put it on PATH or set GCLOUD_PATH")
-            raise GasError("gcloud not found: put it on PATH or set GCLOUD_PATH to gcloud.cmd") from None
+            raise GasError(
+                "gcloud_not_found", "gcloud is not installed or not on PATH; install the Google Cloud SDK or set GCLOUD_PATH."
+            ) from None
         token = proc.stdout.strip()
         if proc.returncode != 0 or not token:
             log.error("gcloud auth print-access-token failed, exit %s", proc.returncode)
-            raise GasError(f"gcloud auth print-access-token failed (exit {proc.returncode}); run gcloud auth login")
+            raise GasError(
+                "gcloud_login_expired", f"the gcloud token command failed (exit {proc.returncode}); run `gcloud auth login`.")
         return token
 
     async def get(self, force: bool = False) -> str:
@@ -155,29 +197,38 @@ async def gas(op: str, **params: Any) -> Any:
     """Call the Apps Script web app and return its `result`. Retries once with a new token on an auth failure."""
     url = setting("gas_url", "GMAIL_GAS_URL")
     if not url:
-        raise GasError("gas_url is not set in config.json")
+        raise GasError("bridge_not_configured", "the web app URL is not set; run scripts\\setup-config.ps1.")
     payload = json.dumps({"op": op, **{k: v for k, v in params.items() if v is not None}})
-    last = "no response"
+    last = 0
     for attempt in (0, 1):
         token = await _token.get(force=attempt == 1)
-        resp = await _client().post(
-            url, content=payload,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "text/plain;charset=utf-8"},
-        )
+        try:
+            resp = await _client().post(
+                url, content=payload,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "text/plain;charset=utf-8"},
+            )
+        except httpx.HTTPError as exc:  # exception text can carry the web app URL: log the type only
+            log.warning("op %s attempt %s: request failed (%s)", op, attempt, type(exc).__name__)
+            raise GasError("bridge_network_error", "could not reach the web app; check the network and retry.") from None
         try:
             body = resp.json()
         except ValueError:
             if "Authorization needed" in resp.text:
                 log.error("web app answered Authorization needed")
-                raise GasError("web app has no consent yet: the owner must Run authorize once in the Apps Script editor and Allow")
-            last = f"web app answered HTTP {resp.status_code} with a non-JSON body (token or deployment problem)"
-            log.warning("op %s attempt %s: %s", op, attempt, last)
+                raise GasError(
+                    "webapp_auth_error",
+                    "the web app has no consent yet; the owner must run authorize once in the Apps Script editor and Allow.",
+                ) from None
+            last = resp.status_code
+            log.warning("op %s attempt %s: web app answered HTTP %s with a non-JSON body", op, attempt, last)
             continue
-        if not body.get("ok"):
+        if not isinstance(body, dict) or not body.get("ok"):
             log.warning("op %s: web app reported an error", op)
-            raise GasError(f"web app error: {body.get('error')}")
+            raise classify_webapp_error(body.get("error") if isinstance(body, dict) else None, resp.status_code)
         return body["result"]
-    raise GasError(last)
+    if last in (401, 403):
+        raise classify_webapp_error("", last)
+    raise GasError("webapp_error", "the web app answered with a non-JSON body (token or deployment problem).", f"HTTP {last}")
 
 
 async def gas_binary(op: str, **params: Any) -> bytes:
@@ -218,7 +269,7 @@ def safe_filename(name: str, fallback: str = "file") -> str:
 def _target_dir(dest_dir: str) -> Path:
     path = Path(dest_dir)
     if not path.is_absolute():
-        raise ValueError("dest_dir must be an absolute folder path")
+        raise GasError("invalid_argument", "dest_dir must be an absolute folder path.")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
