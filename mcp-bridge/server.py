@@ -26,7 +26,9 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import timezone
 from email import policy
+from email.utils import parsedate_to_datetime
 from email.parser import BytesHeaderParser
 from pathlib import Path
 from typing import Any
@@ -286,9 +288,20 @@ def _snippet(value: Any) -> str:
     return html.unescape(value) if isinstance(value, str) else ""
 
 
+def date_utc(raw: Any) -> str | None:
+    """Raw Date header as ISO 8601 UTC ('2026-12-29T05:36:38Z'); None when it cannot be parsed. Never raises."""
+    try:
+        parsed = parsedate_to_datetime(str(raw))
+        if parsed.tzinfo is None:  # '-0000' or no zone: RFC 5322 says treat as UTC
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:
+        return None
+
+
 def _clean_message(msg: dict[str, Any], max_chars: int) -> dict[str, Any]:
     body, truncated = _truncate(msg.get("body", ""), max_chars)
-    out = {**msg, "body": body, "body_truncated": truncated}
+    out = {**msg, "body": body, "body_truncated": truncated, "date_utc": date_utc(msg.get("date"))}
     if "snippet" in msg:
         out["snippet"] = _snippet(msg["snippet"])
     return out
@@ -340,7 +353,7 @@ async def list_mail(
     max_results: int = 25,
     include_spam_trash: bool = False,
 ) -> dict[str, Any]:
-    """Search or list mail messages (newest first). Returns id, thread_id, date, from, to, subject, snippet, labels and has_attachments per message, plus next_page_token.
+    """Search or list mail messages (newest first). Returns id, thread_id, date (raw header), date_utc (ISO 8601 UTC, null if unparseable), from, to, subject, snippet, labels and has_attachments per message, plus next_page_token.
 
     query uses Gmail search syntax, for example 'from:alice@example.com subject:invoice after:2026/01/01 has:attachment label:inbox'. An empty query lists the whole mailbox. To page through everything, call again with the returned next_page_token until it is null. max_results is 1 to 25 (larger values are clamped to 25); page through larger sets with next_page_token.
 
@@ -352,7 +365,7 @@ async def list_mail(
     )
     messages = [
         {
-            "id": m["id"], "thread_id": m["threadId"], "date": m["date"], "from": m["from"], "to": m["to"],
+            "id": m["id"], "thread_id": m["threadId"], "date": m["date"], "date_utc": date_utc(m["date"]), "from": m["from"], "to": m["to"],
             "subject": m["subject"], "snippet": _snippet(m["snippet"]), "labels": m["labelIds"],
             "has_attachments": m["hasAttachments"],
         }
