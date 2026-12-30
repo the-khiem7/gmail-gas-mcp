@@ -327,6 +327,34 @@ def strip_quoted(text: str) -> tuple[str, bool]:
     return result, True
 
 
+_SNIPPET_WROTE = re.compile(r"(?:wrote|đã viết)\s*:")
+_SNIPPET_ON = re.compile(r"\b(?:On|Vào)\s")
+_SNIPPET_ORIGINAL = re.compile(r"-{2,}\s*(?:Original Message|Tin nhắn gốc|Thư gốc)\s*-{2,}", re.I)
+_SNIPPET_OUTLOOK = re.compile(r"\b(?:From|Từ)\s*:.{0,300}?\b(?:Sent|Đã gửi|Date)\s*:")
+_HEADER_WINDOW = 250  # longest 'On ... wrote:' header looked back over
+
+
+def strip_quoted_snippet(text: str) -> tuple[str, bool]:
+    """Cut a single-line snippet at the start of the first complete reply header ('On ... wrote:', 'Vào ... đã viết:',
+    '-----Original Message-----', Outlook 'From: ... Sent: ...'). A header cut off at the end of the snippet (no 'wrote:')
+    is not recognised and the snippet stays as is. Returns the original when nothing matches or the cut would leave nothing."""
+    cuts = []
+    for m in _SNIPPET_WROTE.finditer(text):
+        starts = list(_SNIPPET_ON.finditer(text, max(0, m.start() - _HEADER_WINDOW), m.start()))
+        if starts:
+            cuts.append(starts[-1].start())
+    for pattern in (_SNIPPET_ORIGINAL, _SNIPPET_OUTLOOK):
+        m = pattern.search(text)
+        if m:
+            cuts.append(m.start())
+    if not cuts:
+        return text, False
+    kept = text[: min(cuts)].rstrip()
+    if not kept:
+        return text, False
+    return kept, True
+
+
 def _snippet(value: Any) -> str:
     """Gmail snippets come HTML-escaped (&#39; &lt; &quot;); return plain text."""
     return html.unescape(value) if isinstance(value, str) else ""
@@ -409,8 +437,11 @@ async def list_mail(
     page_token: str | None = None,
     max_results: int = 25,
     include_spam_trash: bool = False,
+    strip_quotes: bool = False,
 ) -> dict[str, Any]:
     """Search or list mail messages (newest first). Returns id, thread_id, date (raw header), date_utc (ISO 8601 UTC, null if unparseable), from, to, subject, snippet, labels and has_attachments per message, plus next_page_token.
+
+    strip_quotes=true cuts each snippet at the start of the first complete reply header ('On ... wrote:', 'Vào ... đã viết:', '-----Original Message-----', Outlook 'From: ... Sent: ...') and adds quotes_stripped per message (true only when something was cut). A snippet that would end up empty is kept as is, and a header cut off at the end of the snippet (no 'wrote:') is left alone. Default false.
 
     query uses Gmail search syntax, for example 'from:alice@example.com subject:invoice after:2026/01/01 has:attachment label:inbox'. An empty query lists the whole mailbox. To page through everything, call again with the returned next_page_token until it is null. max_results is 1 to 25 (larger values are clamped to 25); page through larger sets with next_page_token.
 
@@ -420,14 +451,20 @@ async def list_mail(
         "list", q=query or None, pageToken=page_token, maxResults=max(1, min(max_results, MAX_LIST_RESULTS)),
         includeSpamTrash=include_spam_trash or None,
     )
-    messages = [
-        {
+    messages = []
+    for m in result["messages"]:
+        snippet = _snippet(m["snippet"])
+        stripped = False
+        if strip_quotes:
+            snippet, stripped = strip_quoted_snippet(snippet)
+        item = {
             "id": m["id"], "thread_id": m["threadId"], "date": m["date"], "date_utc": date_utc(m["date"]), "from": m["from"], "to": m["to"],
-            "subject": m["subject"], "snippet": _snippet(m["snippet"]), "labels": m["labelIds"],
+            "subject": m["subject"], "snippet": snippet, "labels": m["labelIds"],
             "has_attachments": m["hasAttachments"],
         }
-        for m in result["messages"]
-    ]
+        if strip_quotes:
+            item["quotes_stripped"] = stripped
+        messages.append(item)
     return {"messages": messages, "next_page_token": result.get("nextPageToken"), "count": len(messages)}
 
 

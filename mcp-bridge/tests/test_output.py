@@ -233,3 +233,58 @@ def test_strip_quotes_in_tools(monkeypatch):
     thread = run(server.read_thread("t1", strip_quotes=True))["messages"]
     assert [m["quotes_stripped"] for m in thread] == [True, False]
     assert thread[1]["body"] == "Hello."
+
+
+SNIPPET_BODY = "Thanks, see you Friday. Best Regards, Sam"
+
+
+@pytest.mark.parametrize("header", [
+    "On Thu, Dec 24, 2026 at 8:38 AM Sam Example <sam@example.com> wrote: Hi all, old text",
+    "Vào Th 5, 24 thg 12, 2026 vào lúc 08:38 Sam Example <sam@example.com> đã viết: Chào, old text",
+    "-----Original Message----- From: Sam Example Sent: Thursday Subject: x old text",
+    "From: Sam Example <sam@example.com> Sent: Thursday, December 24, 2026 8:38 AM To: Lee old text",
+])
+def test_list_mail_strip_quotes_cuts_each_header_style(monkeypatch, header):
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing(f"{SNIPPET_BODY} {header}")}))
+    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    assert msg["snippet"] == SNIPPET_BODY
+    assert msg["quotes_stripped"] is True
+
+
+def test_list_mail_strip_quotes_ignores_earlier_on_in_prose(monkeypatch):
+    text = "On Monday we agreed. Thanks. On Thu, Dec 24, 2026 at 8:38 AM Sam <s@example.com> wrote: Hi"
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing(text)}))
+    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    assert msg["snippet"] == "On Monday we agreed. Thanks."
+
+
+def test_list_mail_strip_quotes_no_header(monkeypatch):
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing("Plain note. On Monday we meet.")}))
+    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    assert msg["snippet"] == "Plain note. On Monday we meet."
+    assert msg["quotes_stripped"] is False
+
+
+def test_list_mail_strip_quotes_keeps_original_when_cut_would_empty(monkeypatch):
+    text = "On Thu, Dec 24, 2026 at 8:38 AM Sam <s@example.com> wrote: Hi"
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing(text)}))
+    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    assert msg["snippet"] == text
+    assert msg["quotes_stripped"] is False
+
+
+def test_list_mail_strip_quotes_off_leaves_output_unchanged(monkeypatch):
+    text = f"{SNIPPET_BODY} On Thu, Dec 24, 2026 at 8:38 AM Sam <s@example.com> wrote: Hi"
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing(text)}))
+    msg = run(server.list_mail())["messages"][0]
+    assert msg["snippet"] == text
+    assert "quotes_stripped" not in msg
+
+
+@pytest.mark.parametrize("tail", ["On Sat", "On Thu, Dec 24, 2026 at 8:38 AM Sam <s@example.com>"])
+def test_list_mail_strip_quotes_leaves_trailing_header_fragment(monkeypatch, tail):
+    text = f"{SNIPPET_BODY} {tail}"
+    monkeypatch.setattr(server, "gas", fake_gas({"list": listing(text)}))
+    msg = run(server.list_mail(strip_quotes=True))["messages"][0]
+    assert msg["snippet"] == text
+    assert msg["quotes_stripped"] is False
