@@ -15,6 +15,7 @@ import asyncio
 import atexit
 import base64
 import hmac
+import html
 import json
 import logging
 import logging.handlers
@@ -280,9 +281,17 @@ def _truncate(text: str, limit: int) -> tuple[str, bool]:
     return text, False
 
 
+def _snippet(value: Any) -> str:
+    """Gmail snippets come HTML-escaped (&#39; &lt; &quot;); return plain text."""
+    return html.unescape(value) if isinstance(value, str) else ""
+
+
 def _clean_message(msg: dict[str, Any], max_chars: int) -> dict[str, Any]:
     body, truncated = _truncate(msg.get("body", ""), max_chars)
-    return {**msg, "body": body, "body_truncated": truncated}
+    out = {**msg, "body": body, "body_truncated": truncated}
+    if "snippet" in msg:
+        out["snippet"] = _snippet(msg["snippet"])
+    return out
 
 
 def safe_filename(name: str, fallback: str = "file") -> str:
@@ -344,7 +353,7 @@ async def list_mail(
     messages = [
         {
             "id": m["id"], "thread_id": m["threadId"], "date": m["date"], "from": m["from"], "to": m["to"],
-            "subject": m["subject"], "snippet": m["snippet"], "labels": m["labelIds"],
+            "subject": m["subject"], "snippet": _snippet(m["snippet"]), "labels": m["labelIds"],
             "has_attachments": m["hasAttachments"],
         }
         for m in result["messages"]
