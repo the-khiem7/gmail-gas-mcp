@@ -113,3 +113,71 @@ def test_download_attachments_still_gets_ids_itself(monkeypatch, tmp_path):
     assert out["files"][0]["status"] == "saved"
     assert (tmp_path / "a.txt").read_bytes() == b"abc"
     assert ("attachment", {"messageId": "m1", "attachmentId": fake_id}) in calls
+
+
+GMAIL = """Thanks, that works for me.
+
+On Tue, Dec 29, 2026 at 12:36 PM Alice Example <alice@example.com>
+wrote:
+
+> Can we meet on Friday?
+>
+> Alice
+"""
+
+GMAIL_ONE_LINE = "Sounds good.\n\nOn Tue, 29 Dec 2026 at 12:36, Alice <alice@example.com> wrote:\n> older text\n"
+
+OUTLOOK = """Please see my answer below.
+
+Bob
+
+________________________________
+From: Alice Example <alice@example.com>
+Sent: Tuesday, December 29, 2026 12:36 PM
+To: Bob <bob@example.com>
+Subject: RE: plan
+
+older text
+"""
+
+OUTLOOK_MARKER = "Done.\n\n-----Original Message-----\nFrom: Alice\nSent: Monday\nolder text\n"
+
+VIETNAMESE = "Cảm ơn bạn, mình đã nhận được.\n\nVào Th 3, 29 thg 12, 2026 vào lúc 12:36 Alice <alice@example.com> đã viết:\n\n> nội dung cũ\n"
+
+INLINE = "Answer one.\n> quoted line\nAnswer two.\n"
+
+
+@pytest.mark.parametrize("text,expected", [
+    (GMAIL, "Thanks, that works for me."),
+    (GMAIL_ONE_LINE, "Sounds good."),
+    (OUTLOOK, "Please see my answer below.\n\nBob"),
+    (OUTLOOK_MARKER, "Done."),
+    (VIETNAMESE, "Cảm ơn bạn, mình đã nhận được."),
+    (INLINE, "Answer one.\nAnswer two."),
+])
+def test_strip_quoted(text, expected):
+    assert server.strip_quoted(text) == (expected, True)
+
+
+@pytest.mark.parametrize("text", [
+    "No quotes here.\nJust text.\n",
+    "> only quoted\n> more quoted\n",
+    "On Monday we agreed to meet.\nNothing wrote: here at the end of a header.\n",
+    "From: Alice\nSent: Monday\nforwarded text only\n",
+    "",
+])
+def test_strip_quoted_keeps_original(text):
+    assert server.strip_quoted(text) == (text, False)
+
+
+def test_strip_quotes_in_tools(monkeypatch):
+    msg = {"id": "m1", "body": GMAIL, "attachments": []}
+    plain = {"id": "m2", "body": "Hello.", "attachments": []}
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg, "thread": {"id": "t1", "messages": [msg, plain]}}))
+    default = run(server.read_mail("m1"))
+    assert default["body"] == GMAIL and "quotes_stripped" not in default
+    out = run(server.read_mail("m1", strip_quotes=True))
+    assert out["body"] == "Thanks, that works for me." and out["quotes_stripped"] is True
+    thread = run(server.read_thread("t1", strip_quotes=True))["messages"]
+    assert [m["quotes_stripped"] for m in thread] == [True, False]
+    assert thread[1]["body"] == "Hello."
