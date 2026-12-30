@@ -170,6 +170,41 @@ def test_strip_quoted_keeps_original(text):
     assert server.strip_quoted(text) == (text, False)
 
 
+def test_strip_quoted_crlf_without_quotes_is_unchanged():
+    text = "Hello.\r\nBye.\r\n"
+    assert server.strip_quoted(text) == (text, False)
+
+
+QUOTES_ONLY = "> only quoted\n> more quoted\n"
+
+
+def _flags(monkeypatch, body, strip):
+    msg = {"id": "m1", "body": body, "attachments": []}
+    monkeypatch.setattr(server, "gas", fake_gas({"get": msg, "thread": {"id": "t1", "messages": [msg]}}))
+    one = run(server.read_mail("m1", strip_quotes=strip))
+    many = run(server.read_thread("t1", strip_quotes=strip))["messages"][0]
+    return one, many
+
+
+@pytest.mark.parametrize("body,expected", [
+    (GMAIL, True),                       # quoted text removed
+    ("Hello.\r\nBye.\r\n", False),       # nothing to remove (CRLF)
+    ("Hello.\n", False),                 # nothing to remove
+    (QUOTES_ONLY, False),                # would leave nothing: original kept
+])
+def test_quotes_stripped_reflects_removal(monkeypatch, body, expected):
+    for out in _flags(monkeypatch, body, True):
+        assert out["quotes_stripped"] is expected
+        if not expected:
+            assert out["body"] == body
+
+
+@pytest.mark.parametrize("body", [GMAIL, "Hello.\n", QUOTES_ONLY])
+def test_quotes_stripped_absent_when_disabled(monkeypatch, body):
+    for out in _flags(monkeypatch, body, False):
+        assert "quotes_stripped" not in out and out["body"] == body
+
+
 def test_strip_quotes_in_tools(monkeypatch):
     msg = {"id": "m1", "body": GMAIL, "attachments": []}
     plain = {"id": "m2", "body": "Hello.", "attachments": []}

@@ -311,7 +311,8 @@ def strip_quoted(text: str) -> tuple[str, bool]:
     while kept and (not kept[-1].strip() or _RULE_LINE.match(kept[-1])):
         kept.pop()
     result = "\n".join(kept)
-    if not result.strip() or result == text.rstrip():
+    # compare with the original re-joined the same way, so CRLF line endings alone never count as a removal
+    if not result.strip() or result == "\n".join(lines).rstrip():
         return text, False
     return result, True
 
