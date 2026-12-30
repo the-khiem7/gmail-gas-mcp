@@ -110,6 +110,13 @@ Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 3003 -State Listen
 
 One row means the bridge is up. If not, see the troubleshooting table.
 
+The logon shortcut starts the bridge only at logon. To restart it when it stops later, offer your user the watchdog: one per-user scheduled task named `gmail-gas-mcp-watchdog` that runs `start.ps1` at logon and every 5 minutes (`start.ps1` does nothing while the port listens). It needs no admin rights.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1 -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
+```
+
 ## Step 7 - Register your user's agents
 
 Ask which agents they use. Then, for example:
@@ -145,7 +152,8 @@ Setup is complete when `check-setup.ps1` prints `no FAIL items`.
 |---|---|
 | Update the code (`git pull`) | If `apps-script/` changed: `deploy-apps-script.ps1 -Update`, which keeps the same URL. Then `stop-bridge.ps1` and start the bridge again, because the running process still holds the old code |
 | Rotate the token | `setup-config.ps1 -Rotate`, then `stop-bridge.ps1`, then `start.ps1`, then `register.ps1 -Agents kiro`. Claude Code reads the new token on its own. Run `verify.ps1` |
-| Stop the bridge | `stop-bridge.ps1` (`-DryRun` first). It refuses to stop a process it cannot show to be the bridge |
+| Stop the bridge | `stop-bridge.ps1` (`-DryRun` first). It refuses to stop a process it cannot show to be the bridge. While the watchdog task exists it starts the bridge again within 5 minutes: remove the task first with `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false` |
+| Remove the watchdog only | `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false`, or `uninstall.ps1`, which removes that one task (by exact name) together with everything else || Remove everything | `uninstall.ps1 -DryRun`, then `uninstall.ps1`. Its closing lines list what is left to do by hand: Google access, the Apps Script project, clasp sign-out |
 | Remove everything | `uninstall.ps1 -DryRun`, then `uninstall.ps1`. Its closing lines list what is left to do by hand: Google access, the Apps Script project, clasp sign-out |
 
 ## Troubleshooting
@@ -158,6 +166,9 @@ Setup is complete when `check-setup.ps1` prints `no FAIL items`.
 | Tool says gcloud failed, or `gcloud not found` | Not signed in, session expired, wrong account, or gcloud not on PATH | `gcloud auth login --enable-gdrive-access` with the account that owns the script. `gcloud auth list` shows which account is active. Set `GCLOUD_PATH` to `gcloud.cmd` if it lives off PATH |
 | "non-JSON body" from the web app | Token expired, token from a different account, token without Drive access, or the deployment id is wrong | Sign in again as in step 1. Check that `config.json` points at a deployment with a version number, not `@HEAD` |
 | A client gets 401 | The token in the client config is old, or the old bridge is still running | After a rotation run `stop-bridge.ps1`, start the bridge, and register Kiro again |
+| A chat that was open while the bridge was down has no Gmail tools, even after the bridge is back | The agent loads the tools once, when the chat connects. A chat that connected while nothing listened does not get them later | Reconnect with `/mcp` (Claude Code), or open a new chat. To keep the bridge up, install the watchdog (step 6) |
+| Bridge stopped and stays down until the next logon | Only the logon shortcut starts it | `install-watchdog.ps1` registers the `gmail-gas-mcp-watchdog` task that restarts it within 5 minutes. `check-setup.ps1` shows whether the task exists |
+| `check-setup.ps1` says the bridge folder in `start.ps1` is missing | The repository moved or was deleted after `install-autostart.ps1` wrote `start.ps1` | Run `install-autostart.ps1` again from the current repository folder |
 | Scripts are blocked | Execution policy | Keep `-ExecutionPolicy Bypass` in the command. If policy still blocks it, ask the user's IT |
 | Large messages fail | Each web app call may run for six minutes | Retry. The bridge fetches in 6 MB parts |
 

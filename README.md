@@ -68,6 +68,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-setup.ps1
 
 **Rather have your agent do it?** Give it [INSTALL-GUIDE.md](INSTALL-GUIDE.md). It takes your agent from nothing to a working `list_mail`, and stops to ask you at the three steps that need your browser.
 
+**Keep it running.** The logon shortcut starts the bridge once per logon. `scripts\install-watchdog.ps1` (`-DryRun` first) adds one per-user scheduled task, `gmail-gas-mcp-watchdog`, that starts it again within 5 minutes if it stopped. No admin rights. Remove it with `scripts\uninstall.ps1` or `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false`.
+
+**No Gmail tools in a chat?** A chat that connected while the bridge was down does not get the tools later. Reconnect with `/mcp` in Claude Code, or open a new chat.
+
 <br>
 
 ## Safe by design
