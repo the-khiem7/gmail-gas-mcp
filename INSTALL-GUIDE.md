@@ -1,6 +1,6 @@
-# Install guide for an agent
+# Install guide for Claude Code
 
-This guide takes you, the agent, from nothing to a working `list_mail` call for your user. Follow the steps in order. Three steps need your user's browser: say so, wait, and carry on when they confirm.
+This guide takes you, Claude (Claude Code), from nothing to a working `list_mail` call for your user. Follow the steps in order. Three steps need your user's browser: say so, wait, and carry on when they confirm.
 
 ## Rules
 
@@ -29,7 +29,7 @@ This guide takes you, the agent, from nothing to a working `list_mail` call for 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-setup.ps1
 ```
 
-It is read-only. Read each line. At this point the `config`, `start.ps1`, `bridge` and agent-entry lines are expected to fail or warn: they are fixed by the later steps. These must be OK before you go on:
+It is read-only. Read each line. At this point the `config`, `start.ps1`, `bridge` and Claude-entry lines are expected to fail or warn: they are fixed by the later steps. These must be OK before you go on:
 
 | Line | If it fails |
 |---|---|
@@ -117,22 +117,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
 ```
 
-## Step 7 - Register your user's agents
-
-Ask which agents they use. Then, for example:
+## Step 7 - Register Claude Code
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register.ps1 -Agents claude,kiro -DryRun
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register.ps1 -Agents claude,kiro
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register.ps1 -Agents claude -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register.ps1 -Agents claude
 ```
 
-| Agent | What it writes | Notes |
-|---|---|---|
-| `claude` | `gmail-gas` in `~/.claude.json` | Uses a `headersHelper`: the token is not stored in the file. Open a new Claude Code session afterwards |
-| `kiro` | `gmail-gas` in `~/.kiro/settings/mcp.json` | Kiro has no header helper, so the token is written as a literal header and the file is restricted to the user. Run this again after every token rotation |
-| `generic` | nothing | Prints a config template with a token placeholder for any other MCP client. Fill the token in yourself from `config.json` without echoing it |
+It writes the `gmail-gas` entry (type `http`, url `http://127.0.0.1:3003/mcp`) into `~/.claude.json`, with a `headersHelper` that runs `print-auth-header.ps1`: the token is not stored in the file. Open a new Claude Code session afterwards.
 
-An existing file is copied to `<name>.bak-gmail-gas-<timestamp>` first, and only the `gmail-gas` entry changes. Running the script again changes nothing.
+An existing file is copied to `.claude.json.bak-gmail-gas-<timestamp>` first, and only the `gmail-gas` entry changes. Running the script again changes nothing.
 
 ## Step 8 - Verify
 
@@ -142,7 +136,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 Every line must say `PASS`: the bridge refuses a request without the token, initializes, lists six tools, and returns one message through the web app. `-Full` also reads a thread and saves a test `.eml` and attachment into a temporary folder it deletes afterwards.
 
-Then, in a **new** agent session, call `list_mail` with `max_results` set to 1. Success is a result with `count` 1. Report only that, not the mail.
+Then, in a **new** Claude Code session, call `list_mail` with `max_results` set to 1. Success is a result with `count` 1. Report only that, not the mail.
 
 Setup is complete when `check-setup.ps1` prints `no FAIL items`.
 
@@ -151,9 +145,10 @@ Setup is complete when `check-setup.ps1` prints `no FAIL items`.
 | Task | What to run |
 |---|---|
 | Update the code (`git pull`) | If `apps-script/` changed: `deploy-apps-script.ps1 -Update`, which keeps the same URL. Then `stop-bridge.ps1` and start the bridge again, because the running process still holds the old code |
-| Rotate the token | `setup-config.ps1 -Rotate`, then `stop-bridge.ps1`, then `start.ps1`, then `register.ps1 -Agents kiro`. Claude Code reads the new token on its own. Run `verify.ps1` |
+| Rotate the token | `setup-config.ps1 -Rotate`, then `stop-bridge.ps1`, then `start.ps1`, Claude Code reads the new token on its own, so no register step is needed. Run `verify.ps1` |
 | Stop the bridge | `stop-bridge.ps1` (`-DryRun` first). It refuses to stop a process it cannot show to be the bridge. While the watchdog task exists it starts the bridge again within 5 minutes: remove the task first with `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false` |
-| Remove the watchdog only | `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false`, or `uninstall.ps1`, which removes that one task (by exact name) together with everything else || Remove everything | `uninstall.ps1 -DryRun`, then `uninstall.ps1`. Its closing lines list what is left to do by hand: Google access, the Apps Script project, clasp sign-out |
+| Remove the watchdog only | `Unregister-ScheduledTask -TaskName gmail-gas-mcp-watchdog -Confirm:$false`, or `uninstall.ps1`, which removes that one task (by exact name) together with everything else |
+| Remove everything | `uninstall.ps1 -DryRun`, then `uninstall.ps1`. Its closing lines list what is left to do by hand: Google access, the Apps Script project, clasp sign-out |
 | Remove everything | `uninstall.ps1 -DryRun`, then `uninstall.ps1`. Its closing lines list what is left to do by hand: Google access, the Apps Script project, clasp sign-out |
 
 ## Troubleshooting
@@ -165,8 +160,8 @@ Setup is complete when `check-setup.ps1` prints `no FAIL items`.
 | Tool says "Authorization needed" / "web app has no consent yet" | The owner has not run `authorize` | Repeat step 4. Do it again after any change to the scopes in `appsscript.json` |
 | Tool says gcloud failed, or `gcloud not found` | Not signed in, session expired, wrong account, or gcloud not on PATH | `gcloud auth login --enable-gdrive-access` with the account that owns the script. `gcloud auth list` shows which account is active. Set `GCLOUD_PATH` to `gcloud.cmd` if it lives off PATH |
 | "non-JSON body" from the web app | Token expired, token from a different account, token without Drive access, or the deployment id is wrong | Sign in again as in step 1. Check that `config.json` points at a deployment with a version number, not `@HEAD` |
-| A client gets 401 | The token in the client config is old, or the old bridge is still running | After a rotation run `stop-bridge.ps1`, start the bridge, and register Kiro again |
-| A chat that was open while the bridge was down has no Gmail tools, even after the bridge is back | The agent loads the tools once, when the chat connects. A chat that connected while nothing listened does not get them later | Reconnect with `/mcp` (Claude Code), or open a new chat. To keep the bridge up, install the watchdog (step 6) |
+| A client gets 401 | The token in the client config is old, or the old bridge is still running | After a rotation run `stop-bridge.ps1`, start the bridge, and open a new Claude Code session |
+| A chat that was open while the bridge was down has no Gmail tools, even after the bridge is back | Claude Code loads the tools once, when the chat connects. A chat that connected while nothing listened does not get them later | Reconnect with `/mcp`, or open a new chat. To keep the bridge up, install the watchdog (step 6) |
 | Bridge stopped and stays down until the next logon | Only the logon shortcut starts it | `install-watchdog.ps1` registers the `gmail-gas-mcp-watchdog` task that restarts it within 5 minutes. `check-setup.ps1` shows whether the task exists |
 | `check-setup.ps1` says the bridge folder in `start.ps1` is missing | The repository moved or was deleted after `install-autostart.ps1` wrote `start.ps1` | Run `install-autostart.ps1` again from the current repository folder |
 | Scripts are blocked | Execution policy | Keep `-ExecutionPolicy Bypass` in the command. If policy still blocks it, ask the user's IT |
