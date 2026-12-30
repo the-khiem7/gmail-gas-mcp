@@ -6,6 +6,7 @@ param(
     [string]$ClaudeConfig,
     [string]$KiroConfig,
     [string]$StartupDir,
+    [string]$WatchdogTaskName,
     [int]$Port = 3003
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,8 @@ $dir = Get-GasHome $ConfigDir
 if (-not $ClaudeConfig) { $ClaudeConfig = Join-Path $env:USERPROFILE '.claude.json' }
 if (-not $KiroConfig) { $KiroConfig = Join-Path $env:USERPROFILE '.kiro\settings\mcp.json' }
 if (-not $StartupDir) { $StartupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup' }
+if (-not $WatchdogTaskName) { $WatchdogTaskName = Get-WatchdogTaskName }
+Assert-WatchdogTaskName $WatchdogTaskName
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $script:fail = 0
 
@@ -81,8 +84,23 @@ if (-not $cfg.Exists) {
 foreach ($f in 'start.ps1', 'print-auth-header.ps1') {
     if (Test-Path (Join-Path $dir $f)) { Show 'OK' $f 'present' } else { Show 'FAIL' $f 'missing. Run scripts\install-autostart.ps1' }
 }
+# start.ps1 holds the folder of the bridge it launches. Read only that one assignment; print nothing else from the file.
+$startFile = Join-Path $dir 'start.ps1'
+if (Test-Path -LiteralPath $startFile) {
+    $m = [regex]::Match((Read-GasText $startFile), '(?m)^\$bridgeDir = ''((?:[^'']|'''')*)''')
+    if (-not $m.Success) { Show 'FAIL' 'start.ps1 bridge folder' 'no $bridgeDir line found. Run scripts\install-autostart.ps1' }
+    else {
+        $bridgeFolder = $m.Groups[1].Value.Replace("''", "'")
+        if (-not (Test-Path -LiteralPath $bridgeFolder -PathType Container)) { Show 'FAIL' 'start.ps1 bridge folder' "$bridgeFolder does not exist (the repository moved or was deleted). Run scripts\install-autostart.ps1 from the current repository" }
+        elseif (-not (Test-Path -LiteralPath (Join-Path $bridgeFolder 'server.py'))) { Show 'FAIL' 'start.ps1 bridge folder' "server.py is missing in $bridgeFolder. Run scripts\install-autostart.ps1 from the current repository" }
+        else { Show 'OK' 'start.ps1 bridge folder' "$bridgeFolder (server.py present)" }
+    }
+}
 if (Test-Path (Join-Path $StartupDir 'gmail-gas-mcp.lnk')) { Show 'OK' 'Startup shortcut' 'present' }
 else { Show 'WARN' 'Startup shortcut' 'missing: the bridge will not start at logon. Run scripts\install-autostart.ps1' }
+$wd = Get-ScheduledTask -TaskName $WatchdogTaskName -TaskPath '\' -ErrorAction SilentlyContinue
+if ($wd) { Show 'OK' 'watchdog task' "\$WatchdogTaskName registered, state $($wd.State)" }
+else { Show 'WARN' 'watchdog task' "\$WatchdogTaskName is not registered: a bridge that stops is not restarted until the next logon. Run scripts\install-watchdog.ps1" }
 
 # --- bridge
 $listener = Get-BridgeListener $Port

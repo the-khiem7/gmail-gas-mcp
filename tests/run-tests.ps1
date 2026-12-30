@@ -172,6 +172,18 @@ try {
     Check 'check-setup never prints the token' (-not $r.Output.Contains($c2.Token) -and -not $r.Output.Contains('TESTDEPLOYMENTID'))
     Check 'check-setup sees both registered agents' ($r.Output -match '\[OK  \] Claude Code entry' -and $r.Output -match '\[OK  \] Kiro entry')
 
+    $r = Run-Script "$scripts\check-setup.ps1" (@('-StartupDir', $startup) + $common + @('-WatchdogTaskName', $testTask))
+    Check 'check-setup finds the bridge folder named in start.ps1' ($r.Output -match '\[OK  \] start\.ps1 bridge folder')
+    Check 'check-setup reports a missing watchdog task as WARN, not FAIL' ($r.Output -match '\[WARN\] watchdog task')
+    $badDir = Join-Path $work 'badstart'
+    New-Item -ItemType Directory -Force $badDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $badDir 'start.ps1'), "`$bridgeDir = '$work\no-such-bridge'`n")
+    $r = Run-Script "$scripts\check-setup.ps1" @('-ConfigDir', $badDir, '-StartupDir', $startup, '-Port', "$TestPort", '-WatchdogTaskName', $testTask)
+    Check 'check-setup FAILs when the folder named in start.ps1 is missing' ($r.Code -eq 1 -and $r.Output -match '\[FAIL\] start\.ps1 bridge folder')
+    [IO.File]::WriteAllText((Join-Path $badDir 'start.ps1'), "`$bridgeDir = '$work'`n")
+    $r = Run-Script "$scripts\check-setup.ps1" @('-ConfigDir', $badDir, '-StartupDir', $startup, '-Port', "$TestPort", '-WatchdogTaskName', $testTask)
+    Check 'check-setup FAILs when server.py is missing from that folder' ($r.Output -match '\[FAIL\] start\.ps1 bridge folder' -and $r.Output -match 'server\.py')
+    $r = Run-Script "$scripts\verify.ps1" @('-Port', "$TestPort", '-ConfigDir', $cfgDir)
     Check 'verify passes the token, initialize and tools/list steps' ($r.Output -match 'PASS bridge refuses' -and $r.Output -match 'PASS initialize' -and $r.Output -match 'PASS tools/list returns the six tools')
     Check 'verify fails the Google step with a dummy web app and exits 1' ($r.Output -match 'FAIL list_mail' -and $r.Code -eq 1)
     Check 'verify never prints the token' (-not $r.Output.Contains($c2.Token))
